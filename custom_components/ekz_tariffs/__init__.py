@@ -5,7 +5,7 @@ import datetime as dt
 import logging
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_entry_oauth2_flow
@@ -65,10 +65,14 @@ def _async_register_entry_service(
         return
 
     async def _handle(call: ServiceCall) -> None:
+        # hass.data is populated before the first refresh, so entries stuck in
+        # setup retry (or removed while retrying) can linger there.
         coordinators = {
             entry_id: data[coordinator_key]
             for entry_id, data in hass.data.get(DOMAIN, {}).items()
             if coordinator_key in data
+            and (entry := hass.config_entries.async_get_entry(entry_id)) is not None
+            and entry.state is ConfigEntryState.LOADED
         }
         entry_id = call.data.get(ATTR_ENTRY_ID)
         if entry_id is not None:
