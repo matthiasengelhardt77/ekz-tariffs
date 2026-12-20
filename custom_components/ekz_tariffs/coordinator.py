@@ -11,10 +11,38 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import EkzTariffsApi, EkzTariffsOAuthApi, TariffSlot
-from .const import DOMAIN
+from .const import DOMAIN, FETCH_HOUR, FETCH_MINUTE
+from .statistics import day_slot_prices
 from .storage import slots_to_json
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def tariffs_need_refresh(
+    coordinator: DataUpdateCoordinator[list[TariffSlot]], now: dt_util.dt.datetime
+) -> bool:
+    """Whether the cached tariffs are stale enough to warrant an extra fetch.
+
+    EKZ is only polled once a day, so a single failed or premature fetch would
+    otherwise leave today's or tomorrow's prices missing for a full day.
+    """
+    if not coordinator.last_update_success:
+        return True
+
+    slots = coordinator.data
+    # An empty successful response means EKZ has nothing for us at all (e.g. the
+    # EMS is not linked yet); polling every few minutes would not change that.
+    if not slots:
+        return False
+
+    now = dt_util.as_local(now)
+    today = now.date()
+    if None in day_slot_prices(slots, today):
+        return True
+
+    if (now.hour, now.minute) < (FETCH_HOUR, FETCH_MINUTE):
+        return False
+    return None in day_slot_prices(slots, today + timedelta(days=1))
 
 
 class EmsLinkStatusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -157,14 +185,15 @@ class EkzTariffsOAuthCoordinator(DataUpdateCoordinator[list[TariffSlot]]):
             )
             return slots
         except ClientResponseError as err:
-            # Check if this is an EMS linking error (400 with ems_link in error type)
-            if err.status == 400:
-                _LOGGER.warning(
-                    "EMS not linked yet for instance %s. "
-                    "Please complete EMS linking process. Tariff data unavailable until linked.",
-                    self._ems_instance_id,
-                )
-                # Return empty list instead of raising error - integration continues to work
-                return []
+            if err.status != 400:
+                raise UpdateFailed(
+                    f"Failed to fetch EKZ customer tariffs: {err}"
+                ) from err
+            _LOGGER.warning(
+                "EMS not linked yet for instance %s. "
+                "Please complete EMS linking process. Tariff data unavailable until linked.",
+                self._ems_instance_id,
+            )
+            return []
         except Exception as err:
             raise UpdateFailed(f"Failed to fetch EKZ customer tariffs: {err}") from err

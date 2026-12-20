@@ -1,3 +1,17 @@
+# Unreleased
+
+## Fixes
+
+**A single failed daily fetch left prices missing for a whole day**
+
+Tariffs were fetched only once a day at 18:30, with no retry. If that one request failed (or EKZ published late), tomorrow's prices never arrived, and from midnight on `Current price` was `unknown` and `raw_today` empty until the next 18:30 fetch. The integration now checks every 15 minutes and fetches again while the last fetch failed, today's prices have gaps, or — from 18:30 on — tomorrow's prices are still incomplete. Once the data is complete it goes back to the single daily fetch, and an empty response (e.g. EMS not linked yet) does not trigger polling.
+
+For OAuth entries, HTTP errors other than 400 (e.g. 429 or 503) now keep the last prices and trigger a retry instead of clearing the cached prices. A 400, which EKZ returns until the EMS is linked, still yields empty data without polling.
+
+**`ekz_tariffs.refresh` only refreshed one config entry**
+
+The service was re-registered by every config entry, so only the last-loaded entry was ever refreshed and the documented `entry_id` field was ignored. It is now registered once: without `entry_id` it refreshes all entries, with `entry_id` only that one, and an unknown `entry_id` raises a validation error.
+
 # Version 0.8.0
 
 *Adds forward price arrays and min/max timestamps for charting and automations, and fixes day-scoping bugs in the daily statistics. Backward-compatible — all additions are new attributes on existing sensors, and cached tariff data from 0.7.x still loads.*

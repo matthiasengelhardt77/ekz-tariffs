@@ -42,6 +42,8 @@ INTEGRATED_PREFIX = "integrated_"
 
 FETCH_HOUR = 18
 FETCH_MINUTE = 30
+# FETCH_MINUTE must be a multiple of this so the daily fetch lands on a retry tick.
+RETRY_INTERVAL_MINUTES = 15
 
 EVENT_TYPE = f"{DOMAIN}_event"
 EVENT_TARIFF_START = "tariff_start"

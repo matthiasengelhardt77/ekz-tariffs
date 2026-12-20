@@ -3,7 +3,9 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from custom_components.ekz_tariffs.const import DOMAIN
+from custom_components.ekz_tariffs.const import CONF_TARIFF_NAME, DOMAIN
+from homeassistant.exceptions import ServiceValidationError
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 
 @pytest.mark.asyncio
@@ -26,3 +28,69 @@ async def test_refresh_service_calls_coordinator(
     with patch.object(coordinator, "async_request_refresh", new=AsyncMock()) as spy:
         await hass.services.async_call(DOMAIN, "refresh", {}, blocking=True)
         assert spy.await_count == 1
+
+
+async def _setup_two_entries(hass, mock_config_entry):
+    second = MockConfigEntry(
+        domain=DOMAIN,
+        title="EKZ 400F",
+        data={CONF_TARIFF_NAME: "400F"},
+        unique_id="ekz_tariffs_400F",
+    )
+    entries = [mock_config_entry, second]
+    with patch(
+        "custom_components.ekz_tariffs.api.EkzTariffsApi.fetch_tariffs",
+        return_value=[],
+    ):
+        for entry in entries:
+            entry.add_to_hass(hass)
+            assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    return [hass.data[DOMAIN][e.entry_id]["coordinator"] for e in entries]
+
+
+@pytest.mark.asyncio
+async def test_refresh_service_without_entry_id_refreshes_all_entries(
+    hass, mock_config_entry
+):
+    first, second = await _setup_two_entries(hass, mock_config_entry)
+
+    with (
+        patch.object(first, "async_request_refresh", new=AsyncMock()) as spy_1,
+        patch.object(second, "async_request_refresh", new=AsyncMock()) as spy_2,
+    ):
+        await hass.services.async_call(DOMAIN, "refresh", {}, blocking=True)
+
+    assert spy_1.await_count == 1
+    assert spy_2.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_refresh_service_with_entry_id_refreshes_only_that_entry(
+    hass, mock_config_entry
+):
+    first, second = await _setup_two_entries(hass, mock_config_entry)
+
+    with (
+        patch.object(first, "async_request_refresh", new=AsyncMock()) as spy_1,
+        patch.object(second, "async_request_refresh", new=AsyncMock()) as spy_2,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            "refresh",
+            {"entry_id": mock_config_entry.entry_id},
+            blocking=True,
+        )
+
+    assert spy_1.await_count == 1
+    assert spy_2.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_refresh_service_rejects_unknown_entry_id(hass, mock_config_entry):
+    await _setup_two_entries(hass, mock_config_entry)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "refresh", {"entry_id": "does-not-exist"}, blocking=True
+        )

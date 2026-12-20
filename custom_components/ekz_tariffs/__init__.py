@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_change
@@ -30,6 +34,7 @@ from .const import (
     OAUTH2_TOKEN,
     PLATFORMS,
     REGIONAL_FEE_NONE,
+    RETRY_INTERVAL_MINUTES,
     SERVICE_CHECK_EMS_LINK_STATUS,
     SERVICE_REFRESH,
 )
@@ -37,11 +42,41 @@ from .coordinator import (
     EkzTariffsCoordinator,
     EkzTariffsOAuthCoordinator,
     EmsLinkStatusCoordinator,
+    tariffs_need_refresh,
 )
 from .oauth_impl import EKZOAuth2Implementation
 from .storage import make_store, slots_from_json
 
 _LOGGER = logging.getLogger(__name__)
+
+ATTR_ENTRY_ID = "entry_id"
+REFRESH_SCHEMA = vol.Schema({vol.Optional(ATTR_ENTRY_ID): cv.string})
+
+
+def _async_register_refresh_service(hass: HomeAssistant) -> None:
+    """Register the domain-wide refresh service once for all config entries."""
+    if hass.services.has_service(DOMAIN, SERVICE_REFRESH):
+        return
+
+    async def _handle_refresh(call: ServiceCall) -> None:
+        entries: dict = hass.data.get(DOMAIN, {})
+        entry_id = call.data.get(ATTR_ENTRY_ID)
+        if entry_id is not None:
+            if entry_id not in entries:
+                raise ServiceValidationError(
+                    f"No loaded EKZ Tariffs entry with id '{entry_id}'"
+                )
+            targets = [entries[entry_id]]
+        else:
+            targets = list(entries.values())
+
+        await asyncio.gather(
+            *(data["coordinator"].async_request_refresh() for data in targets)
+        )
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_REFRESH, _handle_refresh, schema=REFRESH_SCHEMA
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -190,29 +225,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await coordinator.async_config_entry_first_refresh()
 
-    # Setup scheduled refresh
-    async def _scheduled_refresh(_now: dt.datetime) -> None:
-        _LOGGER.debug("Scheduled refresh triggered")
+    # Besides the daily fetch, retry on every tick while data is missing, since EKZ
+    # is otherwise only polled once a day and one failed fetch costs a full day.
+    async def _scheduled_refresh(now: dt.datetime) -> None:
+        if (now.hour, now.minute) == (FETCH_HOUR, FETCH_MINUTE):
+            _LOGGER.debug("Scheduled refresh triggered")
+        elif tariffs_need_refresh(coordinator, now):
+            _LOGGER.debug("Tariff data incomplete or last fetch failed, retrying")
+        else:
+            return
         await coordinator.async_request_refresh()
 
     unsub = async_track_time_change(
         hass,
         _scheduled_refresh,
-        hour=FETCH_HOUR,
-        minute=FETCH_MINUTE,
+        minute=list(range(0, 60, RETRY_INTERVAL_MINUTES)),
         second=0,
     )
     entry.async_on_unload(unsub)
 
-    # Register refresh service
-    async def _handle_refresh(call: ServiceCall) -> None:
-        await coordinator.async_request_refresh()
-
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_REFRESH,
-        _handle_refresh,
-    )
+    _async_register_refresh_service(hass)
 
     # Register check EMS link status service (only for OAuth)
     if auth_type == AUTH_TYPE_OAUTH:

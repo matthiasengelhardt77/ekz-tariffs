@@ -11,7 +11,7 @@ This is the EKZ tariffs API integration for Home Assistant.
 - **Two Authentication Methods:**
   - **Public API**: Manually select your energy tariff (400D, 400F, 400ST, 400WP, 400L, 400LS, 16L, 16LS)
   - **OAuth (NEW)**: Authenticate with your EKZ customer account to automatically retrieve your personalized tariffs
-- Refreshes latest energy prices every day at 6:30pm
+- Refreshes latest energy prices every day at 6:30pm, and retries every 15 minutes while a fetch failed or today's/tomorrow's prices are still incomplete
 - Let's you customize all entities this integration provides (every entity has a unique ID)
 - Provides current energy price
 - Provides a timestamp for the next change of the energy price
