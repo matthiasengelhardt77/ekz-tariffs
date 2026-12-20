@@ -353,7 +353,7 @@ These sensors are only available when using OAuth authentication with your EKZ c
 | Service Name | Description | Parameters | OAuth Only |
 | :----------- | :---------- | :--------- | :--------- |
 | `ekz_tariffs.refresh` | Fetch EKZ tariffs now and update calendar/sensors | `entry_id` (optional) | ❌ |
-| `ekz_tariffs.check_ems_link_status` | Check EMS linking status and update status sensors | None | ✅ |
+| `ekz_tariffs.check_ems_link_status` | Check EMS linking status and update status sensors | `entry_id` (optional) | ✅ |
 
 ### Refresh Tariffs
 
@@ -378,7 +378,8 @@ data:
 
 Checks the EMS linking status for OAuth configurations and updates the EMS status sensors. This service is only available for OAuth-based integrations.
 
-**Parameters**: None
+**Parameters**:
+- `entry_id` (optional): Home Assistant config entry ID to check only one OAuth EKZ Tariffs instance. If omitted, checks all OAuth entries.
 
 **Example**:
 ```yaml

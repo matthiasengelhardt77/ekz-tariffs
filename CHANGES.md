@@ -8,9 +8,9 @@ Tariffs were fetched only once a day at 18:30, with no retry. If that one reques
 
 For OAuth entries, HTTP errors other than 400 (e.g. 429 or 503) now keep the last prices and trigger a retry instead of clearing the cached prices. A 400, which EKZ returns until the EMS is linked, still yields empty data without polling.
 
-**`ekz_tariffs.refresh` only refreshed one config entry**
+**`ekz_tariffs.refresh` and `ekz_tariffs.check_ems_link_status` only reached one config entry**
 
-The service was re-registered by every config entry, so only the last-loaded entry was ever refreshed and the documented `entry_id` field was ignored. It is now registered once: without `entry_id` it refreshes all entries, with `entry_id` only that one, and an unknown `entry_id` raises a validation error.
+Both services were re-registered by every config entry, so only the last-loaded entry was ever refreshed or checked, and the documented `entry_id` field of `refresh` was ignored. They are now registered once: without `entry_id` they act on all matching entries, with `entry_id` only on that one, and an unknown `entry_id` raises a validation error. `check_ems_link_status` also accepts the new optional `entry_id`.
 
 # Version 0.8.0
 

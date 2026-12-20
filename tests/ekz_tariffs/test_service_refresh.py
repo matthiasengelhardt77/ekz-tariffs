@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from custom_components.ekz_tariffs import _async_register_entry_service
 from custom_components.ekz_tariffs.const import CONF_TARIFF_NAME, DOMAIN
 from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -93,4 +95,32 @@ async def test_refresh_service_rejects_unknown_entry_id(hass, mock_config_entry)
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             DOMAIN, "refresh", {"entry_id": "does-not-exist"}, blocking=True
+        )
+
+
+@pytest.mark.asyncio
+async def test_check_ems_link_status_targets_only_oauth_entries(hass):
+    """Public entries have no EMS coordinator and must be skipped or rejected."""
+    ems_1 = SimpleNamespace(async_request_refresh=AsyncMock())
+    ems_2 = SimpleNamespace(async_request_refresh=AsyncMock())
+    hass.data[DOMAIN] = {
+        "oauth-1": {"ems_coordinator": ems_1},
+        "oauth-2": {"ems_coordinator": ems_2},
+        "public": {"coordinator": object()},
+    }
+    _async_register_entry_service(hass, "check_ems_link_status", "ems_coordinator")
+
+    await hass.services.async_call(DOMAIN, "check_ems_link_status", {}, blocking=True)
+    assert ems_1.async_request_refresh.await_count == 1
+    assert ems_2.async_request_refresh.await_count == 1
+
+    await hass.services.async_call(
+        DOMAIN, "check_ems_link_status", {"entry_id": "oauth-2"}, blocking=True
+    )
+    assert ems_1.async_request_refresh.await_count == 1
+    assert ems_2.async_request_refresh.await_count == 2
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "check_ems_link_status", {"entry_id": "public"}, blocking=True
         )

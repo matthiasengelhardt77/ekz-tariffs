@@ -50,33 +50,40 @@ from .storage import make_store, slots_from_json
 _LOGGER = logging.getLogger(__name__)
 
 ATTR_ENTRY_ID = "entry_id"
-REFRESH_SCHEMA = vol.Schema({vol.Optional(ATTR_ENTRY_ID): cv.string})
+ENTRY_SERVICE_SCHEMA = vol.Schema({vol.Optional(ATTR_ENTRY_ID): cv.string})
 
 
-def _async_register_refresh_service(hass: HomeAssistant) -> None:
-    """Register the domain-wide refresh service once for all config entries."""
-    if hass.services.has_service(DOMAIN, SERVICE_REFRESH):
+def _async_register_entry_service(
+    hass: HomeAssistant, service: str, coordinator_key: str
+) -> None:
+    """Register a domain-wide service that refreshes one coordinator per entry.
+
+    Services are global to the domain, so registering a per-entry closure would
+    leave only the last-loaded entry reachable.
+    """
+    if hass.services.has_service(DOMAIN, service):
         return
 
-    async def _handle_refresh(call: ServiceCall) -> None:
-        entries: dict = hass.data.get(DOMAIN, {})
+    async def _handle(call: ServiceCall) -> None:
+        coordinators = {
+            entry_id: data[coordinator_key]
+            for entry_id, data in hass.data.get(DOMAIN, {}).items()
+            if coordinator_key in data
+        }
         entry_id = call.data.get(ATTR_ENTRY_ID)
         if entry_id is not None:
-            if entry_id not in entries:
+            if entry_id not in coordinators:
                 raise ServiceValidationError(
-                    f"No loaded EKZ Tariffs entry with id '{entry_id}'"
+                    f"No loaded EKZ Tariffs entry with id '{entry_id}' "
+                    f"supports {DOMAIN}.{service}"
                 )
-            targets = [entries[entry_id]]
+            targets = [coordinators[entry_id]]
         else:
-            targets = list(entries.values())
+            targets = list(coordinators.values())
 
-        await asyncio.gather(
-            *(data["coordinator"].async_request_refresh() for data in targets)
-        )
+        await asyncio.gather(*(c.async_request_refresh() for c in targets))
 
-    hass.services.async_register(
-        DOMAIN, SERVICE_REFRESH, _handle_refresh, schema=REFRESH_SCHEMA
-    )
+    hass.services.async_register(DOMAIN, service, _handle, schema=ENTRY_SERVICE_SCHEMA)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -244,20 +251,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     entry.async_on_unload(unsub)
 
-    _async_register_refresh_service(hass)
-
-    # Register check EMS link status service (only for OAuth)
+    _async_register_entry_service(hass, SERVICE_REFRESH, "coordinator")
     if auth_type == AUTH_TYPE_OAUTH:
-
-        async def _handle_check_ems_link_status(call: ServiceCall) -> None:
-            """Check EMS link status and refresh coordinator."""
-            _LOGGER.info("Checking EMS link status")
-            await ems_coordinator.async_request_refresh()
-
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_CHECK_EMS_LINK_STATUS,
-            _handle_check_ems_link_status,
+        _async_register_entry_service(
+            hass, SERVICE_CHECK_EMS_LINK_STATUS, "ems_coordinator"
         )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
